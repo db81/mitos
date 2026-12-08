@@ -28,7 +28,10 @@ pub use diagnostics::{BufferFinding, FileFinding};
 use package::{Package, Source};
 pub use package::{PackageLoader, PreparedPackage};
 use runtime::{BufferRequest, Request, Runtime};
-pub use runtime::{BufferSnapshot, DocumentEvent, ProcessOutput, Severity};
+pub use runtime::{
+    BufferSnapshot, DocumentEvent, Edge, Key, LineMotion, Outcome, ProcessOutput, Severity,
+    Viewport,
+};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use wasmtime::Engine;
 
@@ -50,6 +53,7 @@ pub struct Command {
     #[serde(default)]
     pub on: Vec<CommandEvent>,
     pub process: Option<Process>,
+    pub motion: Option<Motion>,
     pub when: Option<CommandContext>,
     pub runnable: Option<Runnable>,
 }
@@ -92,6 +96,21 @@ fn serialize_runnable_pattern<S: serde::Serializer>(
 }
 
 pub const RUNNABLE_ARG: &str = "${runnable}";
+
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Motion {
+    pub multi_selection: Option<CharMotion>,
+}
+
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CharMotion {
+    Forward,
+    Backward,
+    ForwardTill,
+    BackwardTill,
+}
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -361,6 +380,20 @@ impl Invocation {
             })
         })();
         self.complete(result)
+    }
+
+    pub fn run_motion(self, view: &Viewport, query: &str, key: Key) -> Completion<Outcome> {
+        let output = (|| {
+            let output = self.call(|runtime| runtime.step(&self.input.name, view, query, key))?;
+            if let Outcome::Preview(preview) = &output {
+                ensure!(
+                    preview.query.len() <= 64 && preview.labels.len() <= 128,
+                    "plugin motion preview exceeds its limits"
+                );
+            }
+            Ok(output)
+        })();
+        self.complete(output)
     }
 
     fn complete<T>(self, result: Result<T>) -> Completion<T> {

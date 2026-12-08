@@ -107,6 +107,13 @@ a placeholder in the arguments. Mitos substitutes the name of the innermost
 matching tag around the cursor. A tool without a runnable can also run on
 document-open or post-save.
 
+## Add a motion
+
+Use the `motion-plugin` world. Register motions through `describe-motions`
+and implement the `motions.step` callback. A motion can show jump labels, respond as the user types, and move the cursor
+or extend the selection. Positions use Unicode character offsets. Mitos
+clears the labels when the motion ends or the user changes views.
+
 ## Share your plugin
 
 Put the manifest, the component if needed, and any declared assets in a

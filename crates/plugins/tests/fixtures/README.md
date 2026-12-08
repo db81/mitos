@@ -17,3 +17,7 @@ world fixture {
 
 Build for `wasm32-unknown-unknown` in release mode. From the Mitos checkout,
 run `cargo xtask plugin-pack <core.wasm> crates/plugins/tests/fixtures/text-tools.wasm`.
+
+The motion integration test installs `flash.wasm`. Build the standalone Flash
+example for `wasm32-unknown-unknown` and package its core module with the same
+command, using `crates/plugins/tests/fixtures/flash.wasm` as the output.

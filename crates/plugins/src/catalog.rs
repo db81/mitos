@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::{
-    read_bounded, runtime::catalog_bindings as bindings, valid_identifier, Command, CommandContext,
-    CommandEvent, Process, Runnable,
+    read_bounded,
+    runtime::{catalog_bindings as bindings, motion_catalog_bindings as motion_bindings},
+    valid_identifier, CharMotion, Command, CommandContext, CommandEvent, Motion, Process, Runnable,
 };
 
 pub(super) const FILE_NAME: &str = "commands.toml";
@@ -21,9 +22,13 @@ pub(super) struct Catalog {
 }
 
 impl Catalog {
-    pub fn from_guest(bytes: &[u8], descriptions: Vec<bindings::Command>) -> Result<Self> {
+    pub fn from_guest(
+        bytes: &[u8],
+        descriptions: Vec<bindings::Command>,
+        motions: Vec<motion_bindings::Motion>,
+    ) -> Result<Self> {
         ensure!(
-            descriptions.len() <= MAX_COMMANDS,
+            descriptions.len() + motions.len() <= MAX_COMMANDS,
             "too many plugin commands"
         );
         let mut commands = BTreeMap::new();
@@ -64,6 +69,7 @@ impl Catalog {
                 description,
                 selections,
                 buffer,
+                motion: None,
                 when: when.map(|context| CommandContext {
                     language: context.language,
                     file_suffix: context.file_suffix,
@@ -83,6 +89,36 @@ impl Catalog {
                 "duplicate plugin command '{name}'"
             );
             commands.insert(name, command);
+        }
+        for motion in motions {
+            let name = motion.name;
+            ensure!(
+                !commands.contains_key(&name),
+                "duplicate plugin command '{name}'"
+            );
+            commands.insert(
+                name,
+                Command {
+                    description: motion.description,
+                    selections: false,
+                    buffer: false,
+                    on: Vec::new(),
+                    process: None,
+                    when: motion.when.map(|context| CommandContext {
+                        language: context.language,
+                        file_suffix: context.file_suffix,
+                    }),
+                    runnable: None,
+                    motion: Some(Motion {
+                        multi_selection: motion.multi_selection.map(|motion| match motion {
+                            motion_bindings::CharMotion::Forward => CharMotion::Forward,
+                            motion_bindings::CharMotion::Backward => CharMotion::Backward,
+                            motion_bindings::CharMotion::ForwardTill => CharMotion::ForwardTill,
+                            motion_bindings::CharMotion::BackwardTill => CharMotion::BackwardTill,
+                        }),
+                    }),
+                },
+            );
         }
         let catalog = Self {
             digest: digest(bytes),
@@ -160,6 +196,12 @@ fn validate(commands: &BTreeMap<String, Command>) -> Result<()> {
             );
         }
         ensure!(valid_identifier(name), "invalid command name '{name}'");
+        if command.motion.is_some() {
+            ensure!(
+                !command.selections && !command.buffer && command.process.is_none(),
+                "'{name}' motion has its own input and cannot use selections, buffer, or a process"
+            );
+        }
         ensure!(
             !command.description.trim().is_empty(),
             "missing description for '{name}'"
