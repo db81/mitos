@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::collections::BTreeMap;
 
 use anyhow::{Context as _, Result};
 use wasmtime::{
@@ -6,7 +6,12 @@ use wasmtime::{
     Config, Engine, Store, StoreLimits, StoreLimitsBuilder,
 };
 
-use crate::{manifest::PackageManifest, read_component};
+use crate::{catalog::Catalog, Command};
+
+mod catalog {
+    wasmtime::component::bindgen!({ path: "wit", world: "catalog-plugin" });
+}
+pub(super) use catalog::exports::mitos::plugin::command_catalog as catalog_bindings;
 
 wasmtime::component::bindgen!({ path: "wit", world: "plugin" });
 mod buffer {
@@ -52,12 +57,6 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
-    pub(crate) fn load(engine: &Engine, path: &Path) -> Result<Self> {
-        read_component(path)
-            .and_then(|bytes| Self::instantiate(engine, &bytes))
-            .with_context(|| format!("loading {}", path.display()))
-    }
-
     pub(super) fn instantiate(engine: &Engine, bytes: &[u8]) -> Result<Self> {
         let component = Component::from_binary(engine, bytes)?;
         let mut store = Store::new(
@@ -79,9 +78,23 @@ impl Runtime {
         Ok(Self { store, instance })
     }
 
-    pub(super) fn validate(&mut self, manifest: &PackageManifest) -> Result<()> {
-        if manifest
-            .commands
+    pub(super) fn describe(&mut self, bytes: &[u8]) -> Result<Catalog> {
+        self.store.set_fuel(FUEL)?;
+        let descriptions = catalog::CatalogPlugin::new(&mut self.store, &self.instance)
+            .map_err(anyhow::Error::from)
+            .context("missing or invalid command-catalog export")?
+            .mitos_plugin_command_catalog()
+            .call_describe_commands(&mut self.store)
+            .map_err(anyhow::Error::from)
+            .context("describing plugin commands")?;
+        let catalog = Catalog::from_guest(bytes, descriptions)?;
+        self.validate(&catalog.commands)?;
+        catalog.encode()?;
+        Ok(catalog)
+    }
+
+    fn validate(&mut self, commands: &BTreeMap<String, Command>) -> Result<()> {
+        if commands
             .values()
             .any(|command| command.process.is_none() && !command.buffer)
         {
@@ -89,16 +102,12 @@ impl Runtime {
                 .map_err(anyhow::Error::from)
                 .context("missing or invalid commands export")?;
         }
-        if manifest
-            .commands
-            .values()
-            .any(|command| command.process.is_some())
-        {
+        if commands.values().any(|command| command.process.is_some()) {
             ToolPlugin::new(&mut self.store, &self.instance)
                 .map_err(anyhow::Error::from)
                 .context("missing or invalid tool-results export")?;
         }
-        if manifest.commands.values().any(|command| command.buffer) {
+        if commands.values().any(|command| command.buffer) {
             BufferPlugin::new(&mut self.store, &self.instance)
                 .map_err(anyhow::Error::from)
                 .context("missing or invalid buffer-commands export")?;

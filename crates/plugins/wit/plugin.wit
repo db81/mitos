@@ -1,5 +1,43 @@
 package mitos:plugin@0.1.0;
 
+interface command-catalog {
+    record context {
+        language: option<string>,
+        file-suffix: option<string>,
+    }
+
+    record runnable {
+        kind: string,
+        name: string,
+    }
+
+    record process {
+        program: string,
+        args: list<string>,
+        runnable: option<runnable>,
+    }
+
+    variant action {
+        plain,
+        selections,
+        buffer,
+        tool(process),
+    }
+
+    enum event { document-open, post-save }
+
+    record command {
+        name: string,
+        description: string,
+        when: option<context>,
+        action: action,
+        on: list<event>,
+    }
+
+    /// The edit or tool callbacks are only invoked when a registered command runs.
+    describe-commands: func() -> list<command>;
+}
+
 interface commands {
     record request {
         name: string,
@@ -22,6 +60,7 @@ interface commands {
 }
 
 world plugin {
+    export command-catalog;
     export commands;
 }
 
@@ -76,6 +115,7 @@ interface tool-results {
 }
 
 world tool-plugin {
+    export command-catalog;
     export tool-results;
 }
 
@@ -119,5 +159,10 @@ interface buffer-commands {
 }
 
 world buffer-plugin {
+    export command-catalog;
     export buffer-commands;
+}
+
+world catalog-plugin {
+    export command-catalog;
 }
